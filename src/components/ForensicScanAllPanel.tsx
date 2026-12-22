@@ -18,6 +18,7 @@ import { GoldenSourceBadge, GoldenSourceIdentity } from "@/components/GoldenSour
 import { GoldenFixPanel, chapterFixPrompt } from "@/components/GoldenFixPanel";
 import { GoldenTopLeaks } from "@/components/GoldenTopLeaks";
 import { GoldenFrictionIntelligence } from "@/components/GoldenFrictionIntelligence";
+import { GoldenChatGPTProfile } from "@/components/GoldenChatGPTProfile";
 import { chapterAllocation, crossReferencedIn, formatUsdRange, resolveFinancialLedger, NON_PRICEABLE_CHAPTER_SLUGS } from "@/lib/goldenLedger";
 import { CHAPTER_ALLOCATION_NOTE, crossReferenceNote } from "@/lib/goldenMoneyTaxonomy";
 import { Wrench } from "lucide-react";
@@ -675,6 +676,16 @@ export function ForensicScanAllPanel({ initialScanId, initialUrl = "", initialCo
               <div className="text-[10px] font-mono uppercase tracking-widest text-amber-500 mb-2">Executive Summary</div>
               <div className="text-sm leading-relaxed whitespace-pre-wrap text-foreground/90">{report.executive_summary}</div>
             </section>
+
+            <GoldenChatGPTProfile
+              value={(report as unknown as Record<string,unknown>).chatgpt_business_profile}
+              targetUrl={row.target_url}
+              scanId={row.id}
+              adminToken={row.status==="completed" ? runnerAdminToken : null}
+              endpoint={SUPABASE_URL + "/functions/v1/forensic-scan-all"}
+              anonKey={SUPABASE_ANON_KEY}
+              onSaved={async()=>setRow(await fetchScanRow(row.id,!standalone,runnerToken))}
+            />
 
             {/* Canonical Top 10 — reads the Financial Leak Ledger, never its own math. */}
             <GoldenTopLeaks report={report as never} />

@@ -943,6 +943,7 @@ const CLAIMED_KEYS = new Set([
   
   "generated_at",
   "behavioral_friction_signals",
+  "chatgpt_business_profile",
 ]);
 
 /** Recursively renders any saved value into blocks, losing nothing. */
@@ -987,6 +988,14 @@ function emitUnknown(blocks: Block[], obj: unknown, known: string[]) {
  * This is the safety net that makes future Golden Report schema additions flow
  * into the PDF automatically instead of disappearing.
  */
+function chatGPTBusinessProfileSection(report: Record<string, unknown>): Section | null {
+  const check=report.chatgpt_business_profile;
+  if (!check || typeof check !== "object") return null;
+  const blocks: Block[] = [];
+  emitUnknown(blocks, check, []);
+  return {id:"chatgpt-business-profile",title:"ChatGPT Business Profile & AI Visibility",indexed:true,newPage:false,density:"compact",blocks};
+}
+
 function extrasSection(report: Record<string, unknown>): Section | null {
   const blocks: Block[] = [];
   emitUnknown(blocks, report, [...CLAIMED_KEYS]);
@@ -1191,6 +1200,7 @@ export function buildGoldenReportModel(opts: {
         },
       ],
     });
+    pushIf(sections as never, chatGPTBusinessProfileSection(report) as never);
     pushIf(sections as never, extrasSection(report) as never);
     return { meta, leakage, profile, sections };
   }
@@ -1213,6 +1223,7 @@ export function buildGoldenReportModel(opts: {
   // deliverable does not carry it.
   if (!executive) pushIf(sections as never, reconciliationSection(ledger) as never);
   pushIf(sections as never, evidenceSection(report) as never);
+  pushIf(sections as never, chatGPTBusinessProfileSection(report) as never);
   sections.push(frictionIntelligenceSection(report, executive));
   pushIf(sections as never, missingTriangulationSection(report, executive) as never);
 

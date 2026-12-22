@@ -5,6 +5,9 @@ on:
       - "supabase/functions/forensic-scan-all/**"
       - "src/components/ForensicScanAllPanel.tsx"
       - "src/lib/goldenFastCheckpoint.test.ts"
+      - "src/lib/goldenChatGPTProfile.test.ts"
+      - "supabase/functions/_shared/golden-chatgpt-profile.ts"
+      - "src/components/GoldenChatGPTProfile.tsx"
       - "src/lib/goldenScanRecovery.ts"
       - "src/lib/goldenScanRecovery.test.ts"
       - ".github/workflows/golden-fast-checkpoint.yml"
@@ -14,6 +17,9 @@ on:
       - "supabase/functions/forensic-scan-all/**"
       - "src/components/ForensicScanAllPanel.tsx"
       - "src/lib/goldenFastCheckpoint.test.ts"
+      - "src/lib/goldenChatGPTProfile.test.ts"
+      - "supabase/functions/_shared/golden-chatgpt-profile.ts"
+      - "src/components/GoldenChatGPTProfile.tsx"
       - "src/lib/goldenScanRecovery.ts"
       - "src/lib/goldenScanRecovery.test.ts"
       - ".github/workflows/golden-fast-checkpoint.yml"
@@ -27,6 +33,6 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
       - name: Scan checkpoint regression tests
-        run: bunx vitest run src/lib/goldenFastCheckpoint.test.ts src/lib/goldenScanRecovery.test.ts
+        run: bunx vitest run src/lib/goldenFastCheckpoint.test.ts src/lib/goldenScanRecovery.test.ts src/lib/goldenChatGPTProfile.test.ts
       - name: Build web app
         run: bun run build

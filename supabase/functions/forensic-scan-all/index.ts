@@ -1091,6 +1091,7 @@ import { LEAKAGE_CALCULATION_VERSION } from "../_shared/golden-leakage.ts";
 import { resolveFinancialLedger } from "../_shared/golden-ledger.ts";
 import { compileGoldenReport } from "../_shared/golden-compiler.ts";
 import { buildActiveFrictionSignals } from "../_shared/golden-friction-scan.ts";
+import { scanChatGPTBusinessProfile, reviewProfileCheck } from "../_shared/golden-chatgpt-profile.ts";
 
 
 
@@ -1202,7 +1203,9 @@ async function runScan(id: string, url: string, company: string, accountId: stri
 
     // Save the deterministic fallback report NOW, before synthesis, so the row
     // is never left without a report even if the worker is killed mid-synth.
-    const fbEarly = fallbackReport(findings, url, company);
+    // Evidence-only check uses the crawl already paid for by this scan. No new AI, provider call or financial finding.
+    const chatgptProfile = scanChatGPTBusinessProfile(findings.firecrawl_scrape, findings.firecrawl_map, url);
+    const fbEarly = {...fallbackReport(findings, url, company), chatgpt_business_profile: chatgptProfile};
     await sb.from("forensic_scans").update({
       raw_findings: findings,
       report: fbEarly,
@@ -1260,6 +1263,8 @@ async function runScan(id: string, url: string, company: string, accountId: stri
         chapters_total: CHAPTERS.length,
       };
     }
+    // Preserve the deterministic visibility observation even when synthesis succeeds.
+    report.chatgpt_business_profile = chatgptProfile;
     // A report where every chapter and the summary are template text is
     // preliminary only. Never mislabel it as a completed forensic report.
     const sf = report?.synth_fallback;
@@ -1686,6 +1691,26 @@ Deno.serve(async (req) => {
     }
 
     const body = await req.json().catch(() => ({}));
+    if (body.action === "save_chatgpt_profile_check") {
+      const json = (payload: unknown, status = 200) => new Response(JSON.stringify(payload), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+      const adminOk = await verifyAdminToken(req.headers.get("x-admin-token"), SUPABASE_SERVICE_ROLE_KEY).catch(() => false);
+      if (!adminOk) return json({ error: "Unauthorized" }, 403);
+      const scanId = typeof body.scan_id === "string" ? body.scan_id : "";
+      if (!/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(scanId)) return json({ error: "Valid scan ID required" }, 400);
+      const {data: saved, error} = await sb.from("forensic_scans").select("id,target_url,report,raw_findings,updated_at").eq("id",scanId).eq("status","completed").maybeSingle();
+      if (error || !saved?.report) return json({error:"Completed report not found"},404);
+      const report = saved.report as Record<string,unknown>;
+      const findings = (saved.raw_findings || {}) as Record<string,unknown>;
+      const rawCheck = scanChatGPTBusinessProfile(findings.firecrawl_scrape,findings.firecrawl_map,String(saved.target_url || ""));
+      const prior = report.chatgpt_business_profile as typeof rawCheck | undefined;
+      const base = prior?.target_domain===rawCheck.target_domain ? prior : rawCheck;
+      let check;
+      try { check = reviewProfileCheck(base,body.check); } catch (e) { return json({error:e instanceof Error ? e.message : "Invalid review"},400); }
+      const updatedReport = {...report,chatgpt_business_profile:check};
+      const updated = await sb.from("forensic_scans").update({report:updatedReport,updated_at:nowIso()}).eq("id",scanId).eq("status","completed").eq("updated_at",saved.updated_at).select("id").maybeSingle();
+      if (updated.error || !updated.data) return json({error:"Report changed. Refresh and retry."},409);
+      return json({check});
+    }
     if (body.action === "finalize") {
       const scanId = typeof body.scan_id === "string" ? body.scan_id : "";
       if (!/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(scanId))

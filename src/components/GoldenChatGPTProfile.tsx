@@ -1,0 +1,29 @@
+import {useEffect,useState} from "react";
+import {BUSINESS_HUB_URL,profileClaimLabel,profileDomain,officialBusinessLink,type BusinessProfileCheck,type ProfileClaimStatus} from "../../supabase/functions/_shared/golden-chatgpt-profile.ts";
+type Props={value:unknown;targetUrl:string;scanId:string;adminToken?:string|null;onSaved:()=>Promise<void>;endpoint:string;anonKey:string};
+export function GoldenChatGPTProfile({value,targetUrl,scanId,adminToken,onSaved,endpoint,anonKey}:Props){
+ const check=value&&typeof value==="object"?value as BusinessProfileCheck:null;
+ const [status,setStatus]=useState<ProfileClaimStatus>("not_verified"),[source,setSource]=useState(BUSINESS_HUB_URL),[domain,setDomain]=useState(profileDomain(targetUrl)),[location,setLocation]=useState(""),[observation,setObservation]=useState(""),[busy,setBusy]=useState(false),[message,setMessage]=useState("");
+ useEffect(()=>{setStatus(check?.status??"not_verified");setSource(check?.review?.source_url??BUSINESS_HUB_URL);setDomain(check?.review?.matched_domain??profileDomain(targetUrl));setLocation(check?.review?.location??"");setObservation(check?.review?.observation??"");setMessage("");},[scanId,value,targetUrl]);
+ const save=async()=>{
+  if(!adminToken||busy)return;setBusy(true);setMessage("");
+  try{
+    const res=await fetch(endpoint,{method:"POST",headers:{"Content-Type":"application/json",apikey:anonKey,Authorization:"Bearer "+anonKey,"x-admin-token":adminToken},body:JSON.stringify({action:"save_chatgpt_profile_check",scan_id:scanId,check:{status,source_url:source,matched_domain:domain,location,observation}})});
+    const payload=await res.json();if(!res.ok)throw Error(payload?.error||"Review not saved");
+    await onSaved();setMessage("Review saved to the report. No new scan was started.");
+  }catch(e){setMessage(e instanceof Error?e.message:"Review not saved");}finally{setBusy(false)}
+ };
+ return <section className="rounded-lg border border-border p-4 space-y-3">
+  <div className="flex flex-wrap justify-between items-start gap-2"><div><div className="text-[10px] font-mono uppercase tracking-widest text-amber-500">AI search visibility</div><h3 className="text-sm font-semibold mt-1">ChatGPT Business Profile</h3></div><span className="rounded border border-border px-2 py-1 text-xs">{profileClaimLabel(check?.status)}</span></div>
+  <p className="text-sm text-muted-foreground">{check?.observation??"This saved report predates the visibility check. No claim status has been established."}</p>
+  {check&&<><p className="text-xs text-muted-foreground">Website: {check.target_domain} · Crawl checked: {check.checked_at}</p>{Array.isArray(check.candidate_links)&&check.candidate_links.length>0&&<div className="space-y-1"><p className="text-xs font-semibold">Candidate links found on website</p>{check.candidate_links.filter(x=>officialBusinessLink(x)===x).map(x=><a key={x} href={x} target="_blank" rel="noopener noreferrer" className="block break-all text-xs underline text-amber-500">{x}</a>)}</div>}</>}
+  {check?.review&&<div className="text-xs space-y-1 rounded border border-border p-3"><p><b>Staff review:</b> {check.review.checked_at}</p><p><b>Matched identity:</b> {check.review.matched_domain} · {check.review.location}</p><p className="break-words">{check.review.observation}</p><p className="break-all">{check.review.source_url}</p></div>}
+  <p className="text-xs text-muted-foreground">{check?.next_step??"Check the business name, website and location in official Business Hub. Do not assume a listing is unclaimed if it cannot be found."} No revenue-loss amount is assigned to this check.</p>
+  <a href={BUSINESS_HUB_URL} target="_blank" rel="noopener noreferrer" className="inline-block text-sm text-amber-500 underline">Open official Business Hub</a>
+  {adminToken&&<details className="text-sm"><summary className="cursor-pointer font-medium">Record official status · authorized staff</summary><p className="text-xs text-muted-foreground mt-2">Search Business Hub and match the exact business. Record only explicit claim status or a visible claimed badge. Missing results or badges are not proof of unclaimed status. Evidence is saved in the report, which may be shared. Do not enter contact details, credentials, or private links.</p>
+   <div className="grid gap-2 sm:grid-cols-2 mt-3"><label className="text-xs">Observed status<select className="mt-1 w-full rounded border border-border bg-background p-2" value={status} onChange={e=>setStatus(e.target.value as ProfileClaimStatus)}><option value="not_verified">Not verified</option><option value="claimed">Claimed</option><option value="unclaimed">Unclaimed (explicit)</option><option value="not_found">Listing not found</option></select></label><label className="text-xs">Matched business domain<input className="mt-1 w-full rounded border border-border bg-background p-2" value={domain} onChange={e=>setDomain(e.target.value)} maxLength={250}/></label><label className="text-xs">Location / online service<input className="mt-1 w-full rounded border border-border bg-background p-2" value={location} onChange={e=>setLocation(e.target.value)} maxLength={180}/></label><label className="text-xs">Official evidence link<input className="mt-1 w-full rounded border border-border bg-background p-2" value={source} onChange={e=>setSource(e.target.value)} maxLength={500}/></label></div>
+   <label className="block text-xs mt-2">What the official listing displayed<textarea className="mt-1 w-full rounded border border-border bg-background p-2" value={observation} onChange={e=>setObservation(e.target.value)} rows={2} maxLength={700}/></label>
+   <button type="button" disabled={busy||!location.trim()||!observation.trim()} onClick={()=>void save()} className="mt-2 rounded border border-border px-3 py-2 text-xs disabled:opacity-50">{busy?"Saving…":"Save official review"}</button>{message&&<p role="status" className="mt-2 text-xs">{message}</p>}
+  </details>}
+ </section>
+}
