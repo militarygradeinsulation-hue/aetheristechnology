@@ -23,6 +23,7 @@ import { verifyAdminToken } from "../_shared/admin-token.ts";
 import { verifyPortalToken } from "../_shared/portal-token.ts";
 import { resolveScanOrigin } from "../_shared/golden-report-source.ts";
 import { buildFallbackDeliverables, isCompanyVoicePost } from "../_shared/report-deliverables.ts";
+import { buildCommercialIntelligence, COMMERCIAL_INTELLIGENCE_PROMPT, readCommercialIntelligence } from "../_shared/golden-commercial-intelligence.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -781,7 +782,7 @@ COSTING RULES:
 - Every dollars_low / dollars_high must come from arithmetic on real inputs found in the scan (page counts, form counts, response lag, stalled deals, traffic, service lines, prices quoted on the site) and that arithmetic goes in "basis".
 - Only include a leak in top_leaks when you can show that math. 3 well-supported leaks beat 5 invented ones.
 - PROSE MONEY LOCK: write leak totals ONLY in the structured dollars_low / dollars_high integers. In "executive_summary", "basis" and "summary", refer to a leak's annual amount as {{LEAK_ANNUAL_RANGE}} and the report-wide total as {{REPORT_ANNUAL_TOTAL}}; the server renders those tokens from the canonical ledger. Input values you observed or assumed (average order value, quoted price, salary) may be written as normal dollar amounts.`;
-  return await aiJson(prompt, 3500, 60_000);
+  return await aiJson(prompt + "\n" + COMMERCIAL_INTELLIGENCE_PROMPT, 5200, 60_000);
 }
 
 // ───────── Brand voice & copy contradictions, computed in-process ─────────
@@ -1023,6 +1024,7 @@ async function synthesizeReport(findings: Record<string, unknown>, target: strin
   const rawLeaks = Array.isArray(summary.top_leaks) && summary.top_leaks.length ? summary.top_leaks : fb.top_leaks;
   return {
     executive_summary: summary.executive_summary || fb.executive_summary,
+    commercial_intelligence: buildCommercialIntelligence(summary.commercial_intelligence, findings, target),
     top_leaks: dedupeTopLeaks(rawLeaks),
     chapters,
     synth_fallback: {
@@ -1205,7 +1207,7 @@ async function runScan(id: string, url: string, company: string, accountId: stri
     // is never left without a report even if the worker is killed mid-synth.
     // Evidence-only check uses the crawl already paid for by this scan. No new AI, provider call or financial finding.
     const chatgptProfile = scanChatGPTBusinessProfile(findings.firecrawl_scrape, findings.firecrawl_map, url);
-    const fbEarly = {...fallbackReport(findings, url, company), chatgpt_business_profile: chatgptProfile};
+    const fbEarly = {...fallbackReport(findings, url, company), chatgpt_business_profile: chatgptProfile, commercial_intelligence: buildCommercialIntelligence(null, findings, url)};
     await sb.from("forensic_scans").update({
       raw_findings: findings,
       report: fbEarly,
@@ -1380,6 +1382,8 @@ async function finalizeSavedScan(id: string) {
     // unique root cause exactly once, injects the canonical numbers into prose,
     // and validates the whole document. Nothing downstream may recompute totals
     // or counts — every surface reads report.report_consistency / overall_leakage.
+    const commercialIntelligence = readCommercialIntelligence(report.commercial_intelligence) ?? buildCommercialIntelligence(null, findings, url);
+    delete report.commercial_intelligence; // client-value scenarios never enter the annual leak compiler
     let compilerState: "compiled" | "needs_review" | "regeneration_required" = "needs_review";
     try {
       console.log(JSON.stringify({ event: "golden_compile_start", scan_id: id, saved_chapters: Array.isArray(report?.chapters) ? report.chapters.length : 0, saved_leaks: Array.isArray(report?.top_leaks) ? report.top_leaks.length : 0 }));
@@ -1496,6 +1500,7 @@ async function finalizeSavedScan(id: string) {
     // Attach AFTER the compiler so its financial and consistency invariants
     // remain unchanged; these are hypotheses, never new priced findings.
     report.behavioral_friction_signals = buildActiveFrictionSignals(findings, url);
+    report.commercial_intelligence = commercialIntelligence;
 
     const saved = await sb.from("forensic_scans").update({
       raw_findings: findings,
@@ -1669,7 +1674,10 @@ Deno.serve(async (req) => {
 
   try {
     if (req.method === "GET") {
-      const id = new URL(req.url).searchParams.get("id");
+      const params = new URL(req.url).searchParams;
+      // Read-only deployment probe; no data lookup, crawler, AI call or scan.
+      if (params.get("capability") === "commercial-intelligence") return new Response(JSON.stringify({ commercial_intelligence: 1 }), { headers: { ...corsHeaders, "Content-Type": "application/json" } });
+      const id = params.get("id");
       if (!id) return new Response(JSON.stringify({ error: "id required" }), { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } });
       const { data, error } = await sb.from("forensic_scans").select("*").eq("id", id).single();
       if (error) return new Response(JSON.stringify({ error: error.message }), { status: 404, headers: { ...corsHeaders, "Content-Type": "application/json" } });

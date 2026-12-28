@@ -42,6 +42,7 @@ import {
 import { buildEvidenceConfidence, EVIDENCE_CONFIDENCE_TITLE } from "./golden-evidence-confidence.ts";
 import { buildFrictionIntelligence } from "./golden-friction-intelligence.ts";
 import { buildMissingTriangulation } from "./golden-missing-triangulation.ts";
+import { readCommercialIntelligence, commercialRows } from "./golden-commercial-intelligence.ts";
 
 
 
@@ -944,6 +945,7 @@ const CLAIMED_KEYS = new Set([
   "generated_at",
   "behavioral_friction_signals",
   "chatgpt_business_profile",
+  "commercial_intelligence",
 ]);
 
 /** Recursively renders any saved value into blocks, losing nothing. */
@@ -1236,6 +1238,9 @@ export function buildGoldenReportModel(opts: {
       blocks: paragraphs(str(report.executive_summary)),
     });
   }
+
+  const commercial = readCommercialIntelligence(report.commercial_intelligence);
+  if (commercial) sections.push({ id: "commercial-vulnerability-intelligence", title: "Commercial Vulnerability Intelligence", kicker: "CLIENT ACQUISITION", newPage: !executive, indexed: true, density: executive ? "compact" : "full", blocks: commercialRows(commercial).map(row => ({ kind: "kv", ...row })) });
 
   // Chapter numbers let cross-reference labels name an exact chapter instead of
   // a slug, so "Already included in Chapter 4" is literally true in the export.
