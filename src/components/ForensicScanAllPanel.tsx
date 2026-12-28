@@ -19,6 +19,7 @@ import { GoldenFixPanel, chapterFixPrompt } from "@/components/GoldenFixPanel";
 import { GoldenTopLeaks } from "@/components/GoldenTopLeaks";
 import { GoldenFrictionIntelligence } from "@/components/GoldenFrictionIntelligence";
 import { GoldenChatGPTProfile } from "@/components/GoldenChatGPTProfile";
+import { GoldenCommercialIntelligence } from "@/components/GoldenCommercialIntelligence";
 import { chapterAllocation, crossReferencedIn, formatUsdRange, resolveFinancialLedger, NON_PRICEABLE_CHAPTER_SLUGS } from "@/lib/goldenLedger";
 import { CHAPTER_ALLOCATION_NOTE, crossReferenceNote } from "@/lib/goldenMoneyTaxonomy";
 import { Wrench } from "lucide-react";
@@ -676,6 +677,8 @@ export function ForensicScanAllPanel({ initialScanId, initialUrl = "", initialCo
               <div className="text-[10px] font-mono uppercase tracking-widest text-amber-500 mb-2">Executive Summary</div>
               <div className="text-sm leading-relaxed whitespace-pre-wrap text-foreground/90">{report.executive_summary}</div>
             </section>
+
+            <GoldenCommercialIntelligence value={(report as unknown as Record<string,unknown>).commercial_intelligence} company={row.company_name || row.target_url} staff={isAdmin} />
 
             <GoldenChatGPTProfile
               value={(report as unknown as Record<string,unknown>).chatgpt_business_profile}
