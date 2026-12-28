@@ -1674,7 +1674,10 @@ Deno.serve(async (req) => {
 
   try {
     if (req.method === "GET") {
-      const id = new URL(req.url).searchParams.get("id");
+      const params = new URL(req.url).searchParams;
+      // Read-only deployment probe; no data lookup, crawler, AI call or scan.
+      if (params.get("capability") === "commercial-intelligence") return new Response(JSON.stringify({ commercial_intelligence: 1 }), { headers: { ...corsHeaders, "Content-Type": "application/json" } });
+      const id = params.get("id");
       if (!id) return new Response(JSON.stringify({ error: "id required" }), { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } });
       const { data, error } = await sb.from("forensic_scans").select("*").eq("id", id).single();
       if (error) return new Response(JSON.stringify({ error: error.message }), { status: 404, headers: { ...corsHeaders, "Content-Type": "application/json" } });
