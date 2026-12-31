@@ -41,6 +41,7 @@ import ResourcesPage from "./pages/ResourcesPage";
 
 // Lazy: everything else (~1.5MB → split into per-route chunks)
 const PrivateVideoPage = lazy(() => import("./pages/PrivateVideoPage"));
+const SignalGoldenPage = lazy(() => import("./pages/SignalGoldenPage"));
 const LeakAuditPage = lazy(() => import("./pages/LeakAuditPage"));
 const RevenueLeakAuditPage = lazy(() => import("./pages/RevenueLeakAuditPage"));
 const PartnersPage = lazy(() => import("./pages/PartnersPage"));
@@ -208,6 +209,9 @@ const App = () => (
 
             {/* Revenue Recovery Engine, isolated SaaS area */}
             <Route path="/app/*" element={<AppRouter />} />
+            {/* Verified public intake is isolated from visitor trackers, ads,
+                popups, workbench and marketing scripts. */}
+            <Route path="/signal-capture/golden" element={<AuthProvider><SignalGoldenPage /></AuthProvider>} />
             {/* All other routes use the shared AuthProvider */}
             <Route
               path="/*"

@@ -36,7 +36,7 @@ Deno.serve(async (req) => {
     // Pull every email source we have
     const [contacts, assess, diag, subs, prospects] = await Promise.all([
       supabase.from('contact_submissions').select('email, name, company, created_at'),
-      supabase.from('assessment_leads').select('email, name, company, created_at'),
+      supabase.from('assessment_leads').select('email, name, company, created_at, answers'),
       supabase.from('diagnostic_leads').select('email, name, company, created_at'),
       supabase.from('subscriptions').select('user_id, created_at, stripe_customer_id'),
       supabase.from('drip_prospects').select('email, business_name, created_at').neq('status', 'bounced'),
@@ -60,7 +60,13 @@ Deno.serve(async (req) => {
     };
 
     contacts.data?.forEach((r: Record<string, string | null>) => add(r.email, r.name, r.company, 'contact', r.created_at));
-    assess.data?.forEach((r: Record<string, string | null>) => add(r.email, r.name, r.company, 'assessment', r.created_at));
+    // A request for a transactional report or sales follow-up is not consent
+    // to advertising/customer matching. Signal Capture leads are not exported.
+    assess.data?.forEach((r) => {
+      if (r.answers && typeof r.answers === "object" && !Array.isArray(r.answers) &&
+          (r.answers as Record<string,unknown>).source === "signal_golden") return;
+      add(r.email, r.name, r.company, 'assessment', r.created_at);
+    });
     diag.data?.forEach((r: Record<string, string | null>) => add(r.email, r.name, r.company, 'diagnostic', r.created_at));
     prospects.data?.forEach((r: Record<string, string | null>) => add(r.email, null, r.business_name, 'prospect', r.created_at));
 

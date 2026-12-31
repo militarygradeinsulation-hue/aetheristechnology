@@ -1,0 +1,53 @@
+name: Deploy verified Golden Signal Capture
+on:
+  push:
+    branches: [main]
+    paths:
+      - "supabase/functions/company-leak-audit/**"
+      - "supabase/functions/_shared/signal-golden-*.ts"
+      - "supabase/functions/_shared/leak-audit-appendix.ts"
+      - "supabase/functions/_shared/deliver-leak-audit.ts"
+      - "supabase/functions/export-retargeting-audience/**"
+      - ".github/workflows/deploy-signal-golden.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: deploy-golden-report-edge
+  cancel-in-progress: false
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      SUPABASE_PROJECT_ID: ihdjpxhcaiaixmqxyqoe
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+    steps:
+      - name: Require existing authorized deployment credential
+        run: |
+          test "$SUPABASE_PROJECT_ID" = "ihdjpxhcaiaixmqxyqoe"
+          if [ -z "$SUPABASE_ACCESS_TOKEN" ]; then
+            echo "::error::Signal Capture backend was not deployed. Configure existing project SUPABASE_ACCESS_TOKEN and rerun; no report was generated."
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: supabase/setup-cli@v3.0.1
+        with:
+          version: 2.108.0
+      - name: Deploy isolated verified public intake and private-mode scanner
+        run: |
+          supabase functions deploy forensic-scan-all --project-ref "$SUPABASE_PROJECT_ID"
+          supabase functions deploy export-retargeting-audience --project-ref "$SUPABASE_PROJECT_ID"
+          supabase functions deploy company-leak-audit --project-ref "$SUPABASE_PROJECT_ID"
+      - name: Verify capabilities and unauthenticated rejection without starting a scan
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="https://$SUPABASE_PROJECT_ID.supabase.co/functions/v1"
+          curl -fsS --max-time 20 "$base/forensic-scan-all?capability=signal-golden-private" | jq -e '.signalGoldenPrivate == 1'
+          curl -fsS --max-time 20 "$base/company-leak-audit?capability=signal-golden" | jq -e '.signalGolden == 1'
+          code="$(curl -sS --max-time 20 -o /tmp/signal-golden-rejection.json -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{"action":"signal-golden"}' "$base/company-leak-audit")"
+          test "$code" = "401"
+          echo "Verified deployed capability and unauthenticated denial. No email or paid scan started." >> "$GITHUB_STEP_SUMMARY"
