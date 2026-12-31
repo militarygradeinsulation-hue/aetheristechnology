@@ -487,7 +487,17 @@ function scrapeHasContent(res: unknown): boolean {
   return typeof md === "string" && md.trim().length > 80;
 }
 
-async function firecrawlScrape(url: string) {
+async function firecrawlScrape(url: string, publicIntake = false) {
+  // For public intake use the already-configured external public crawler; no
+  // direct requests (and no self-hosted internal-network crawler) to visitor URLs.
+  if (publicIntake) {
+    if (!FIRECRAWL_API_KEY) return null;
+    const scraped=await firecrawlScrapeOnce(url,{waitFor:0,onlyMainContent:true},8_000);
+    if (!scrapeHasContent(scraped)) return null;
+    const data=(((scraped as Record<string,unknown>).data || scraped) as Record<string,unknown>);
+    const source=(data.metadata as Record<string,unknown>|undefined)?.sourceURL;
+    return typeof source==="string" && sameHost(source,url) ? scraped : null;
+  }
   // Use our own crawler first. External Firecrawl is now only a short fallback,
   // so public Golden Report scans do not stall on provider timeouts.
   const internal = await internalCrawlerScrape(url);
@@ -512,11 +522,13 @@ async function firecrawlScrape(url: string) {
 }
 
 
-async function firecrawlMap(url: string) {
-  const internal = await internalCrawlerMap(url);
-  if (internal) return internal;
-  const selfHosted = await aetherisMap(url);
-  if (selfHosted) return selfHosted;
+async function firecrawlMap(url: string, publicIntake = false) {
+  if (!publicIntake) {
+    const internal = await internalCrawlerMap(url);
+    if (internal) return internal;
+    const selfHosted = await aetherisMap(url);
+    if (selfHosted) return selfHosted;
+  }
   if (!FIRECRAWL_API_KEY) return null;
   return await fetchJsonWithTimeout(`${FIRECRAWL}/map`, {
       method: "POST",
@@ -1099,7 +1111,7 @@ import { scanChatGPTBusinessProfile, reviewProfileCheck } from "../_shared/golde
 
 
 // ──────────────────────────── background worker ─────────────────────────────
-async function runScan(id: string, url: string, company: string, accountId: string | null) {
+async function runScan(id: string, url: string, company: string, accountId: string | null, publicIntake = false) {
   try {
     await sb.from("forensic_scans").update({ status: "running" }).eq("id", id);
     const findings: Record<string, unknown> = {};
@@ -1123,7 +1135,7 @@ async function runScan(id: string, url: string, company: string, accountId: stri
     let parsedBrand: Brand | null = null;
     const brandKitTask = (async () => {
       try {
-        const [scrape, map] = await Promise.all([firecrawlScrape(url), firecrawlMap(url)]);
+        const [scrape, map] = await Promise.all([firecrawlScrape(url,publicIntake), firecrawlMap(url,publicIntake)]);
         findings.firecrawl_scrape = scrape;
         findings.firecrawl_map = map;
         await stage("site", "done", { mode: "parallel", cap: "fast" });
@@ -1146,12 +1158,14 @@ async function runScan(id: string, url: string, company: string, accountId: stri
     const siteTask = brandKitTask;
 
     const websiteTask = (async () => {
-      findings.scan_website = await invokeFn("scan-website", { url, company }, 14_000);
+      // Avoid additional companion crawls and cached private website scans
+      // for public intake. Synthesis uses the normal public crawler evidence.
+      findings.scan_website = publicIntake ? {error:"Public scan: companion crawl skipped; use the scoped public evidence."} : await invokeFn("scan-website", { url, company }, 14_000);
       await stage("scan_website", "done", { cap_seconds: 14 });
     })();
 
     const frictionTask = (async () => {
-      const frictionPromise = invokeFn("generate-friction-audit", {
+      const frictionPromise = publicIntake ? Promise.resolve({error:"Public scan: supplementary crawl not requested."}) : invokeFn("generate-friction-audit", {
         url,
         desiredTone: ["direct", "credible", "trustworthy"],
         industry: company || "business services",
@@ -1168,6 +1182,7 @@ async function runScan(id: string, url: string, company: string, accountId: stri
         if (siteText && siteText.trim().length >= 200) {
           return await analyzeBrandContradictions(url, company, siteText);
         }
+        if (publicIntake) return {error:"Public scan: no usable attributable site text."};
         // No usable crawl text: last resort, let the standalone function try its own scrape.
         return await invokeFn("generate-brand-contradictions", {
           url,
@@ -1194,6 +1209,10 @@ async function runScan(id: string, url: string, company: string, accountId: stri
 
     await Promise.all([siteTask, websiteTask, frictionTask]);
     await stageQueue;
+    if (publicIntake && !scrapeHasContent(findings.firecrawl_scrape)) {
+      await sb.from("forensic_scans").update({status:"failed", error_message:"Unable to obtain attributable public site evidence; review required.", updated_at:nowIso()}).eq("id",id);
+      return;
+    }
 
     if (accountId) {
       await stage("crm", "running");
@@ -1328,7 +1347,7 @@ async function runScan(id: string, url: string, company: string, accountId: stri
 // deterministic compilation a fresh execution budget without re-running AI.
 async function finalizeSavedScan(id: string) {
   const { data: savedScan, error: loadError } = await sb.from("forensic_scans")
-    .select("id,status,target_url,company_name,raw_findings,report,stage_status,brand_kit")
+    .select("id,status,target_url,company_name,raw_findings,report,stage_status,brand_kit,private_intake")
     .eq("id", id).single();
   if (loadError || !savedScan) throw new Error("Golden Report checkpoint not found");
   if (savedScan.status === "completed") return;
@@ -1565,17 +1584,21 @@ async function finalizeSavedScan(id: string) {
       const { data: intake } = await sb.from('aetheris_company_audit_cases')
         .select('id').eq('private_scan_id', id).maybeSingle();
       if (intake) {
-        const { data: request } = await sb.from('aetheris_company_audit_submissions')
-          .select('id').eq('case_id', intake.id).order('created_at').limit(1).maybeSingle();
-        if (request) await deliverLeakAuditSubmission(request.id);
+        const { data: requests } = await sb.from('aetheris_company_audit_submissions')
+          .select('id').eq('case_id', intake.id).eq('submission_answers->>source','signal_golden').order('created_at').limit(100);
+        for (const request of requests || []) {
+          try { await deliverLeakAuditSubmission(request.id); } catch { /* one recipient cannot block another */ }
+        }
       }
     } catch (e) { console.error('Leak Audit appendix delivery failed', e instanceof Error ? e.message : 'delivery error'); }
 
     // Background growth asset enrichment. Fire and forget, idempotent, and it
     // re-archives the scan itself once the enriched deliverables are stored.
-    const enrich = internalCall("report-deliverables", { action: "enrich", scan_id: id });
-    const rt = (globalThis as { EdgeRuntime?: { waitUntil?: (p: Promise<unknown>) => void } }).EdgeRuntime;
-    if (rt?.waitUntil) rt.waitUntil(enrich);
+    if (!savedScan.private_intake) {
+      const enrich = internalCall("report-deliverables", { action: "enrich", scan_id: id });
+      const rt = (globalThis as { EdgeRuntime?: { waitUntil?: (p: Promise<unknown>) => void } }).EdgeRuntime;
+      if (rt?.waitUntil) rt.waitUntil(enrich);
+    }
 
 
 
@@ -1585,7 +1608,7 @@ async function finalizeSavedScan(id: string) {
     // schedule. Runs after the report is persisted so it can never delay or
     // fail the Golden Report itself.
     try {
-      if (parsedBrand) {
+      if (parsedBrand && !savedScan.private_intake) {
         const kit = await generateBrandKit(id, parsedBrand);
         await sb.from("forensic_scans").update({
           brand_kit: { ...kit, mode: "full_kit" },
@@ -1619,7 +1642,7 @@ async function finalizeSavedScan(id: string) {
       const { data: row } = await sb.from("forensic_scans")
         .select("requested_by").eq("id", id).maybeSingle();
       const email = String(row?.requested_by ?? "").trim().toLowerCase();
-      if (email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      if (!savedScan.private_intake && email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
         await sb.functions.invoke("universe-access", { body: { action: "issue", email } });
       }
     } catch (e) {
@@ -1676,6 +1699,7 @@ Deno.serve(async (req) => {
     if (req.method === "GET") {
       const params = new URL(req.url).searchParams;
       // Read-only deployment probe; no data lookup, crawler, AI call or scan.
+      if (params.get("capability") === "signal-golden-private") return new Response(JSON.stringify({ signalGoldenPrivate:1 }), { headers: { ...corsHeaders, "Content-Type": "application/json" } });
       if (params.get("capability") === "commercial-intelligence") return new Response(JSON.stringify({ commercial_intelligence: 1 }), { headers: { ...corsHeaders, "Content-Type": "application/json" } });
       const id = params.get("id");
       if (!id) return new Response(JSON.stringify({ error: "id required" }), { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } });
@@ -1869,7 +1893,7 @@ Deno.serve(async (req) => {
 
 
     // @ts-expect-error EdgeRuntime is Deno Edge global
-    EdgeRuntime.waitUntil(runScan(row.id, url, company, accountId));
+    EdgeRuntime.waitUntil(runScan(row.id, url, company, serviceRoleCaller && body.private_intake === true ? null : accountId, serviceRoleCaller && body.private_intake === true));
 
     return new Response(JSON.stringify({ scan_id: row.id }), {
       headers: { ...corsHeaders, "Content-Type": "application/json" },

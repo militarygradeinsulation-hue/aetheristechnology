@@ -50,3 +50,52 @@ export function buildLeakAuditAppendix(reportInput: unknown, domain: string) {
 export function shouldStartCompanyReport(status: string, scanId: string | null): boolean {
   return status === 'pending' && !scanId;
 }
+// The free Signal Capture appendix is a deliberately scoped projection.
+// Even an existing cached report may contain CRM or other non-public evidence;
+// never send its general findings/financial ledger merely because hosts match.
+const PUBLIC_SIGNAL_CATEGORIES = new Set(["schema","proof","cta","content","seo"]);
+const PUBLIC_SIGNAL_SOURCE_KINDS = new Set(["raw_html","rendered_dom","markdown"]);
+const SENSITIVE = /\b(?:passwords?|credentials?|secrets?|api[ _-]?keys?|access[ _-]?tokens?|vulnerabilit\w*|exploit\w*|CVE[- ]?\d+|private|confidential|internal|database|customer data|personal data|ip address|exposed|exposure|endpoint|breach|injection|admin panel|port scan|security)\b|(?:[A-Z0-9._%+-]+)@(?:[A-Z0-9.-]+)\.[A-Z]{2,}/i;
+const publicText = (v: unknown) => {
+  const s = text(v);
+  return s && s.length <= 1000 && !SENSITIVE.test(s) && !/https?:\/\//i.test(s) ? s : "";
+};
+function publicEvidenceUrl(value: unknown, domain: string): string {
+  try {
+    const u=new URL(text(value)), host=u.hostname.toLowerCase().replace(/^www\./,"");
+    if (u.protocol!=="https:" || host!==domain || u.username || u.password || u.port || u.search || u.hash ||
+        /\/(?:admin|login|account|api|private|dashboard)(?:\/|$)/i.test(u.pathname) || SENSITIVE.test(u.pathname)) return "";
+    return u.href;
+  } catch { return ""; }
+}
+export function buildSignalGoldenAppendix(reportInput: unknown, domain: string) {
+  const report=obj(reportInput);
+  // Reuse the compiler/financial invariant gate; no financial aggregate is
+  // emitted for the public subset because it could encode private findings.
+  if (!buildLeakAuditAppendix(report,domain)) return null;
+  const claims=list(report.evidence_ledger).map(obj);
+  const chapters=list(report.chapters).map(obj);
+  const findings=list(report.compiled_findings).map(obj).flatMap(f=>{
+    const finding=publicText(f.statement);
+    if (!finding || !PUBLIC_SIGNAL_CATEGORIES.has(text(f.category)) || !["verified","inferred"].includes(text(f.status))) return [];
+    const linked=claims.filter(c=>list(f.claim_ids).includes(c.claim_id));
+    // Every cited claim must be public, attributable and safe; never silently
+    // remove private claims from a mixed-source finding and imply support.
+    if (!linked.length || linked.length !== list(f.claim_ids).length) return [];
+    const evidence=linked.map(c=>{
+      const observation=publicText(c.statement)||publicText(c.normalized_fact);
+      const url=publicEvidenceUrl(c.source_url,domain);
+      if (!observation || !url || !PUBLIC_SIGNAL_CATEGORIES.has(text(c.category)) ||
+          !PUBLIC_SIGNAL_SOURCE_KINDS.has(text(c.source_kind)) ||
+          !["verified","inferred"].includes(text(c.status)) || (text(c.limitations) && !publicText(c.limitations))) return null;
+      return {observation,status:text(c.status),source:text(c.source_kind),url,limitations:publicText(c.limitations)};
+    });
+    if (evidence.some(e=>e===null)) return [];
+    // The safe saved finding can point to its own saved non-sensitive business
+    // correction; no general chapter corrections from private report content.
+    const chapter=chapters.find(c=>c.slug===f.chapter_slug);
+    return [{finding,status:text(f.status),evidence:evidence.filter(e=>e!==null),
+      solutions:savedActions(chapter?.what_to_do).map(publicText).filter(Boolean).slice(0,3)}];
+  }).slice(0,6);
+  return findings.length ? {domain,annual:null,source:"public_surface_only",findings,corrections:[]} : null;
+}

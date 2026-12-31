@@ -151,8 +151,7 @@ export const LeakAuditFlow: React.FC<{ embedded?: boolean }> = ({ embedded = fal
               </h1>
             )}
             <p className="text-xl text-muted-foreground leading-relaxed max-w-2xl mx-auto">
-              Enter your company website and answer 14 operational questions. We’ll use a Golden Report
-              to email you the findings, financial exposure, and recommended corrections in plain language.
+              Enter your company website and answer 14 operational questions. Save your self-assessment, then verify your company mailbox to request a private Golden Report business findings appendix.
             </p>
           </div>
 
@@ -303,8 +302,7 @@ export const LeakAuditFlow: React.FC<{ embedded?: boolean }> = ({ embedded = fal
               Where should we email your findings?
             </h2>
             <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
-              Your email will include what the report found, its annual financial range when supported,
-              the evidence behind it, and recommended solutions. We review findings before delivery.
+              Save your self-assessment below. The private public-surface report appendix requires a verified company mailbox and explicit authorization.
             </p>
           </div>
           <div className="glass space-y-4 rounded-lg border border-amber/35 p-6">
@@ -327,7 +325,7 @@ export const LeakAuditFlow: React.FC<{ embedded?: boolean }> = ({ embedded = fal
             </div>
             <Button size="lg" onClick={handleSubmitGate} disabled={submitting}
               className="w-full bg-amber text-background">
-              {submitting ? "Saving your request..." : "Email My Findings"}
+              {submitting ? "Saving your request..." : "Save My Assessment"}
               <ArrowRight className="ml-2 h-4 w-4" />
             </Button>
             <p className="text-xs leading-relaxed text-muted-foreground">
@@ -351,13 +349,17 @@ export const LeakAuditFlow: React.FC<{ embedded?: boolean }> = ({ embedded = fal
               ? `We sent the plain-language findings appendix to ${email}.`
               : personalized.deliveryStatus === 'suppressed'
                 ? 'Email delivery is unavailable for this address. Contact Aetheris to arrange delivery.'
-                : 'We’ll email your plain-language findings once the Golden Report is ready and passes review. If scan capacity is full, your request waits for operator review.'}
+                : personalized.deliveryStatus === 'email_verification_required'
+                ? 'Your self-assessment is saved. Verify your company email and confirm authorization to request the Golden Report appendix.'
+                : 'Your request is recorded for review.'}
           </p>
           <p className="mx-auto max-w-xl text-sm leading-relaxed text-muted-foreground">
             {personalized.repeated ? 'We reuse the existing report for your company website. ' : ''}
             Your appendix includes the evidence, supported annual financial range, and recommended corrections.
             The complete case file remains private. Estimates are not guaranteed savings.
           </p>
+          {personalized.deliveryStatus === 'email_verification_required' &&
+            <a href={"/signal-capture/golden?website="+encodeURIComponent(website)} className="block rounded-lg bg-amber px-4 py-3 font-semibold text-background">Verify email and request my report</a>}
           <a href="/book" className="inline-block font-semibold text-amber underline underline-offset-4">Request a tailored scope</a>
         </div>
       )}
